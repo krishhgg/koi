@@ -25,6 +25,7 @@ describe('loadConfig', () => {
 			network: 'koi-previews',
 			buildNetwork: 'koi-build',
 			builder: 'koi-builder',
+			buildSlots: 1,
 			slice: 'koi.slice',
 			uploads: 's3',
 			uploadsBucket: 'koi-uploads-123',
@@ -37,6 +38,14 @@ describe('loadConfig', () => {
 			recorderSeccomp: '/usr/local/share/koi/recorder-seccomp.json',
 			verifierImages: [],
 		});
+	});
+
+	test('runs as many builds at once as KOI_BUILD_SLOTS says, one when unset or empty', () => {
+		expect(loadConfig({ ...SPOOL, KOI_BUILD_SLOTS: '' }).buildSlots).toBe(1);
+		expect(loadConfig({ ...SPOOL, KOI_BUILD_SLOTS: '4' }).buildSlots).toBe(4);
+		for (const slots of ['0', '9', '2.5', 'four']) {
+			expect(() => loadConfig({ ...SPOOL, KOI_BUILD_SLOTS: slots })).toThrow();
+		}
 	});
 
 	test('takes how Caddy gets certificates from KOI_TLS, Route 53 when unset or empty', () => {

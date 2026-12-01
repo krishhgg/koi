@@ -45,6 +45,11 @@ export class Semaphore {
 	get inUse(): number {
 		return this.active;
 	}
+
+	// Whether a task given now would wait for a slot.
+	get full(): boolean {
+		return this.active >= this.limit;
+	}
 }
 
 // One task at a time, in call order. A task given a signal that fired

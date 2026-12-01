@@ -358,8 +358,13 @@ CloudFront and the Lambda, which cost nothing idle.
 On the box: Docker, Caddy on 80 and 443, `koid` on localhost, a dedicated BuildKit
 builder, and the egress proxy.
 
-- **Builds** run in the `koi-builder` BuildKit container (8 GB memory, three CPUs) on
-  its own network. Builds need the internet for packages, but the firewall drops any
+- **Builds** run in the `koi-builder` BuildKit container (8 GB memory and three CPUs
+  for each build slot) on its own network. Provisioning gives a box one slot for every
+  four CPUs and every 8 GB of `koi.slice` left after one preview's 6 GB, from one to
+  four: one on the default t3.xlarge, four on an m7i.4xlarge (`instance_type` in
+  `infra/koi.auto.tfvars`). koid runs that many builds at once (`KOI_BUILD_SLOTS`) and
+  queues the rest; a `koi up` behind them says it is waiting for another build.
+  Builds need the internet for packages, but the firewall drops any
   new connection from that network to the host, and the metadata endpoint is blocked.
   Nothing from a pull request runs on the host itself.
 - **Previews** run as a numeric non-root user with no capabilities, no host mounts,

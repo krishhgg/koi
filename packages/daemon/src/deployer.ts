@@ -47,6 +47,8 @@ import { hashRecipeDir } from './verification-snapshot.ts';
 export interface DeployerDeps {
 	domain: string;
 	network: string;
+	// How many builds may run at once (KOI_BUILD_SLOTS, config.ts). 1 unset.
+	buildSlots?: number | undefined;
 	// The systemd slice previews run in, when koid uses one.
 	slice?: string | undefined;
 	stateDir: string;
@@ -325,7 +327,8 @@ function routingFailed(err: unknown): never {
 // - buildQueue (per label) runs one build of a label at a time, in the order
 //   the requests were accepted. It is held for the whole build, so it never
 //   blocks anything but the next build of the same label.
-// - builds (global) lets one build use the box at a time.
+// - builds (global) lets buildSlots builds use the box at a time, one unless
+//   the box has room for more (KOI_BUILD_SLOTS).
 // - lifecycle (per label) is held briefly for every change that ties a record
 //   to containers and routes: accepting a request, the cutover at the end of
 //   a build, down, expiry, waking a stopped container, and the disk watchdog
@@ -356,7 +359,7 @@ function routingFailed(err: unknown): never {
 // route.
 export class Deployer {
 	private readonly buildQueue = new KeyedLock();
-	private readonly builds = new Semaphore(1);
+	private readonly builds: Semaphore;
 	private readonly lifecycle = new KeyedLock();
 	private readonly admitting = new Mutex();
 	private readonly starting = new Map<string, { task: Promise<void>; skipFailed: boolean }>();
@@ -399,7 +402,9 @@ export class Deployer {
 	// up, and koi down removes the preview as it does any other.
 	private readonly building = new Map<string, AbortController>();
 
-	constructor(private readonly deps: DeployerDeps) {}
+	constructor(private readonly deps: DeployerDeps) {
+		this.builds = new Semaphore(deps.buildSlots ?? 1);
+	}
 
 	// Accepts a request, records it as queued under a new attempt and starts
 	// its build in the background. Throws before anything changes if the
@@ -460,7 +465,7 @@ export class Deployer {
 					.catch((e: unknown) => this.deps.log(`releasing the upload of ${id}: ${message(e)}`));
 				throw err;
 			}
-			const queued = this.buildQueue.busy(label) || this.builds.inUse > 0;
+			const queued = this.buildQueue.busy(label) || this.builds.full;
 			// Queued while the lock is held, so builds start in acceptance order.
 			void this.buildQueue
 				.run(label, () => this.builds.run(() => this.build(plan, attempt)))

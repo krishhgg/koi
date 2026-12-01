@@ -146,6 +146,7 @@ async function daemon(): Promise<void> {
 	const deployer = new Deployer({
 		domain: config.domain,
 		network: config.network,
+		buildSlots: config.buildSlots,
 		slice: config.slice,
 		stateDir: config.stateDir,
 		store,

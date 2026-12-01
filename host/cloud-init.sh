@@ -78,7 +78,7 @@ apt-get update
 apt-get install -y ca-certificates curl gnupg unzip jq git conntrack
 
 # --- Memory budget ----------------------------------------------------------
-# A preview may use 6 GB and the builder 8 GB, so two previews and a build can
+# A preview may use 6 GB and each build 8 GB, so two previews and a build can
 # ask for more memory than the box has. All of them run in koi.slice, which
 # caps them together at 82% of memory: 12.8 GiB of a t3.xlarge's 15.6, leaving
 # about 2.8 GiB for Docker, Caddy, koid and the SSM agent. When the slice is
@@ -93,6 +93,23 @@ MemoryMax=82%
 UNIT
 systemctl daemon-reload
 systemctl start koi.slice
+
+# How many builds run at once. Each gets 8 GB and three CPUs, as one build
+# always has, so a box runs one for every four CPUs and every 8 GB of the
+# slice left over after one preview's 6 GB, at least one and at most four. A
+# t3.xlarge has room for one, an m7i.2xlarge for two, an m7i.4xlarge for
+# four. The builder below gets the slots' memory and CPUs together, and koid
+# reads the count from /etc/koi/build/env. A box resized to another count
+# gets a new builder the next time this runs (scripts/deploy.sh --provision).
+mem_gib=$(($(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) * 82 / 100 / 1048576))
+BUILD_SLOTS=$(((mem_gib - 6) / 8))
+[ $(($(nproc) / 4)) -lt "$BUILD_SLOTS" ] && BUILD_SLOTS=$(($(nproc) / 4))
+[ "$BUILD_SLOTS" -lt 1 ] && BUILD_SLOTS=1
+[ "$BUILD_SLOTS" -gt 4 ] && BUILD_SLOTS=4
+BUILDER_MEMORY="$((BUILD_SLOTS * 8))g"
+BUILDER_CPU_QUOTA=$((BUILD_SLOTS * 300000))
+install -m 0755 -d /etc/koi/build
+printf 'KOI_BUILD_SLOTS=%s\n' "$BUILD_SLOTS" > /etc/koi/build/env
 
 # Previews get the slice from koid (docker run --cgroup-parent). buildx makes
 # the builder's container and passes its own cgroup-parent option only with
@@ -266,8 +283,8 @@ builder_ok() {
 	out=$(as_koi docker buildx inspect koi-builder 2>/dev/null) || return 1
 	grep -Eq '^Driver:[[:space:]]+docker-container$' <<<"$out" &&
 		grep -Eq '^Driver Options:.* network="koi-build"( |$)' <<<"$out" &&
-		grep -Eq '^Driver Options:.* memory="8g"( |$)' <<<"$out" &&
-		grep -Eq '^Driver Options:.* cpu-quota="300000"( |$)' <<<"$out"
+		grep -Eq "^Driver Options:.* memory=\"$BUILDER_MEMORY\"( |\$)" <<<"$out" &&
+		grep -Eq "^Driver Options:.* cpu-quota=\"$BUILDER_CPU_QUOTA\"( |\$)" <<<"$out"
 }
 
 ensure_network koi-previews koi-previews0 true
@@ -281,14 +298,15 @@ ensure_network koi-build koi-build0 false
 
 # koid builds with `docker buildx build --builder koi-builder`. The
 # docker-container driver runs BuildKit in its own container on koi-build,
-# with at most 8 GB of memory and three CPUs; RUN steps share that container's
-# network, so they reach the internet but, through the firewall below, not the
-# host. A builder made with other options is replaced (only its cache is lost).
+# with at most 8 GB of memory and three CPUs for each build slot (above).
+# RUN steps share that container's network, so they reach the internet but,
+# through the firewall below, not the host. A builder made with other options is replaced (only its cache is lost).
 # Its container runs in koi.slice through Docker's default parent (above).
 if ! builder_ok; then
 	as_koi docker buildx rm --force koi-builder >/dev/null 2>&1 || true
 	as_koi docker buildx create --name koi-builder --driver docker-container \
-		--driver-opt network=koi-build --driver-opt memory=8g --driver-opt cpu-quota=300000 \
+		--driver-opt network=koi-build --driver-opt "memory=$BUILDER_MEMORY" \
+		--driver-opt "cpu-quota=$BUILDER_CPU_QUOTA" \
 		--bootstrap
 fi
 # A builder that kept running through a Docker restart is still outside
@@ -592,6 +610,8 @@ Environment=AWS_REGION=us-east-1
 EnvironmentFile=-/etc/koi/env
 # KOI_VERIFY_POOL, written by provisioning (above).
 EnvironmentFile=-/etc/koi/verify/env
+# KOI_BUILD_SLOTS, written by provisioning (above).
+EnvironmentFile=-/etc/koi/build/env
 ExecStart=/usr/local/bin/koid
 Restart=on-failure
 RestartSec=3
