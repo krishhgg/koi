@@ -1217,8 +1217,41 @@ describe('host/cloud-init.sh', () => {
 			expect(script).toContain(`ensure_network ${n.name} ${n.bridge} ${n.internal}\n`);
 		}
 		expect(script).toContain(
-			'--driver-opt network=koi-build --driver-opt memory=8g --driver-opt cpu-quota=300000',
+			'--driver-opt network=koi-build --driver-opt "memory=$BUILDER_MEMORY" \\\n\t\t--driver-opt "cpu-quota=$BUILDER_CPU_QUOTA"',
 		);
+		expect(script).toContain('EnvironmentFile=-/etc/koi/build/env\n');
+	});
+
+	test('gives a box one build slot for every four CPUs and 8 GB of the slice, from one to four', async () => {
+		const start = script.indexOf('mem_gib=');
+		const end = script.indexOf('install -m 0755 -d /etc/koi/build');
+		expect(start).toBeGreaterThan(0);
+		expect(end).toBeGreaterThan(start);
+		const dir = await mkdtemp(join(tmpdir(), 'koi-slots-'));
+		try {
+			const meminfo = join(dir, 'meminfo');
+			const slots = async (kib: number, cpus: number) => {
+				await writeFile(meminfo, `MemTotal:       ${kib} kB\n`);
+				const snippet = script.slice(start, end).replaceAll('/proc/meminfo', meminfo);
+				const r = await exec([
+					'bash',
+					'-c',
+					`set -euo pipefail\nnproc() { echo ${cpus}; }\n${snippet}\necho "$BUILD_SLOTS $BUILDER_MEMORY $BUILDER_CPU_QUOTA"`,
+				]);
+				expect(r.code).toBe(0);
+				return r.stdout.trim();
+			};
+			// A t3.xlarge, an m7i.2xlarge, an m7i.4xlarge and an m7i.8xlarge.
+			expect(await slots(16_190_000, 4)).toBe('1 8g 300000');
+			expect(await slots(32_400_000, 8)).toBe('2 16g 600000');
+			expect(await slots(64_800_000, 16)).toBe('4 32g 1200000');
+			expect(await slots(129_600_000, 32)).toBe('4 32g 1200000');
+			// Memory or CPUs alone do not make room for more.
+			expect(await slots(64_800_000, 4)).toBe('1 8g 300000');
+			expect(await slots(8_000_000, 16)).toBe('1 8g 300000');
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 
 	describe('verification', () => {

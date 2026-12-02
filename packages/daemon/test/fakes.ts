@@ -980,6 +980,8 @@ export async function setup(
 		unboundedLive?: boolean;
 		// An upload store in place of the one in memory, such as a real spool.
 		uploads?: Uploads;
+		// How many builds may run at once.
+		buildSlots?: number;
 	} = {},
 ) {
 	const root = await mkdtemp(join(tmpdir(), 'koid-test-'));
@@ -1045,6 +1047,7 @@ export async function setup(
 		domain: 'previews.example.net',
 		network: 'koi-previews',
 		slice: 'koi.slice',
+		...(options.buildSlots !== undefined ? { buildSlots: options.buildSlots } : {}),
 		stateDir,
 		store,
 		docker,

@@ -1930,6 +1930,41 @@ describe('down', () => {
 		expect(await readdir(join(t.stateDir, 'builds', 'hello-pr-7'))).toEqual([]);
 	});
 
+	test('runs as many builds at once as it has slots, and queues the next', async () => {
+		const t = await setup({ buildSlots: 2 });
+		// Every build runs until the gate opens.
+		const gate = new Gate();
+		let started = 0;
+		t.docker.onBuild = () => {
+			started += 1;
+			return gate.pass();
+		};
+		t.addRequest(request());
+		expect(await t.deployer.up('aaaaaaaaaaaaaaaa1')).toEqual({
+			label: 'hello-pr-7',
+			queued: false,
+		});
+		await gate.reached;
+		// A second preview takes the other slot while the first still builds.
+		const second = request({ id: 'oooooooooooooooo9', label: 'other', pr: 8 });
+		t.addRequest(second);
+		expect(await t.deployer.up(second.id)).toEqual({ label: 'other', queued: false });
+		await eventually(() => started === 2);
+		expect((await t.store.get('hello-pr-7'))?.status).toBe('building');
+		expect((await t.store.get('other'))?.status).toBe('building');
+		// A third waits for one of them.
+		const third = request({ id: 'tttttttttttttttt3', label: 'third', pr: 9 });
+		t.addRequest(third);
+		expect(await t.deployer.up(third.id)).toEqual({ label: 'third', queued: true });
+		expect(started).toBe(2);
+		gate.release();
+		for (const label of ['hello-pr-7', 'other', 'third']) {
+			await t.deployer.settled(label);
+			expect((await t.store.get(label))?.status).toBe('running');
+		}
+		expect(started).toBe(3);
+	});
+
 	test('stops a build in its health check', async () => {
 		const t = await setup();
 		t.setHealthy(() => false);

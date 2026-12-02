@@ -41,6 +41,10 @@ const ConfigSchema = z.object({
 	network: DockerName,
 	buildNetwork: DockerName,
 	builder: DockerName,
+	// How many builds run at once (KOI_BUILD_SLOTS). host/cloud-init.sh
+	// works it out from the box's memory and CPUs, gives the builder 8 GB and
+	// three CPUs for each, and writes it to /etc/koi/build/env. Unset: one.
+	buildSlots: z.coerce.number().int().min(1).max(8),
 	// The systemd slice the builder and every preview run in, under one
 	// memory ceiling (host/cloud-init.sh). Unset to run without one, as on a
 	// workstation.
@@ -130,6 +134,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		network: env.KOI_PREVIEW_NETWORK ?? 'koi-previews',
 		buildNetwork: env.KOI_BUILD_NETWORK ?? 'koi-build',
 		builder: env.KOI_BUILDER ?? 'koi-builder',
+		buildSlots: env.KOI_BUILD_SLOTS || '1',
 		slice: env.KOI_SLICE === '' ? undefined : (env.KOI_SLICE ?? 'koi.slice'),
 		...chooseStores(env, stateDir),
 		region: env.AWS_REGION ?? 'us-east-1',
